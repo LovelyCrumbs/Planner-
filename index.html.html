@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#7b3fa0">
+<title>Royal Planner</title><link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Berkshire+Swash&family=Quicksand:wght@500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}body{margin:0;font:500 16px Quicksand,sans-serif;color:#3d1650;background:repeating-linear-gradient(90deg,#ffd9ec 0 24px,#ffeaf5 24px 48px);padding-bottom:84px}
+h1,h2{font-family:'Berkshire Swash',cursive;font-weight:400;margin:0 0 8px}
+header{background:linear-gradient(135deg,#6b2d91,#b3286f);color:#fff;text-align:center;padding:28px 16px 18px;border-radius:0 0 50% 50%/0 0 36px 36px}
+main{max-width:520px;margin:auto;padding:12px}
+section{background:#fff;border:4px double #b75aa8;border-radius:32px 32px 14px 14px;padding:16px;margin-bottom:12px}
+button,.btn,input,select{font:700 16px Quicksand,sans-serif;min-height:48px;border-radius:24px;border:2px solid #7b3fa0;padding:8px 14px;background:#fff;color:#3d1650}
+button,.btn{background:#7b3fa0;color:#fff;display:inline-block;cursor:pointer;margin:4px 4px 0 0}
+ul{list-style:none;padding:0;margin:0}li{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #f3cce6;align-items:center}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:3px double #b75aa8}
+nav button{flex:1;margin:0;border:0;border-radius:0;background:#fff;color:#3d1650;min-height:60px}nav button[aria-current]{background:#7b3fa0;color:#fff}
+label{display:block;margin:8px 0}
+</style></head><body><header id="head"></header><main id="main"></main><nav id="nav"></nav>
+<script>
+const $=s=>document.querySelector(s);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const key=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+const date=k=>new Date(k+'T12:00');
+const nice=(d,o={weekday:'long',month:'long',day:'numeric'})=>d.toLocaleDateString('en-US',o);
+const t12=t=>{if(!t)return'';let[h,m]=t.split(':');return((+h+11)%12+1)+':'+m+(h<12?' am':' pm')};
+let S={setup:null,overrides:{},lunch:{},items:[],lastBackup:0},tab='Castle',db;
+const open=()=>new Promise((ok,no)=>{const r=indexedDB.open('planner',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const load=()=>new Promise((ok,no)=>{const r=db.transaction('kv').objectStore('kv').get('state');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+function save(){const x=db.transaction('kv','readwrite');x.objectStore('kv').put(S,'state');x.onerror=x.onabort=()=>alert('Could not save. Check your phone storage.')}
+function dayType(k){if(k in S.overrides)return S.overrides[k];const ab=S.setup?.ab;return ab?.A.includes(k)?'A':ab?.B.includes(k)?'B':''}
+const isWed=k=>date(k).getDay()===3;
+function nextSchool(from){const d=date(from);for(let i=0;i<250;i++){if(dayType(key(d)))return key(d);d.setDate(d.getDate()+1)}}
+const card=(h,b)=>`<section><h2>🦋 ${h}</h2>${b}</section>`;
+const importer=label=>`<label class="btn">${label}<input type="file" accept=".json,application/json" hidden onchange="importFile(this)"></label>`;
+function classes(){
+ const today=key(new Date()),k=dayType(today)?today:nextSchool(today);
+ if(!k)return'<p>No more school days listed.</p>';
+ const ab=dayType(k),w=isWed(k);
+ return`<p>${k===today?'Today':'Next school day: '+nice(date(k))}, ${ab} day${w?', Wednesday times':''}</p><ul>`+
+ S.setup.classes.filter(c=>!c.days||c.days===ab).map(c=>{const[a,b]=w?c.wed:c.reg;
+ const lunch=(c.p==4||c.p==5)&&S.lunch.start?`<br>Lunch ${t12(S.lunch.start)} to ${t12(S.lunch.end)}`:'';
+ return`<li><span>${esc(c.p)}. ${esc(c.name)}${w&&c.note?'<br>'+esc(c.note):''}${lunch}</span><b>${t12(a)}<br>${t12(b)}</b></li>`}).join('')+'</ul>';
+}
+function castle(){
+ if(!S.setup)return card('Welcome to your castle','<p>Choose your private setup file (royal-setup.json) or a backup.</p>'+importer('Import my file'));
+ const nudge=Date.now()-S.lastBackup>30*864e5?card('Protect your kingdom','<p>Time to back up your planner.</p><button onclick="backup()">Export backup</button>'):'';
+ return nudge+card("Tonight’s royal quest",`<p>Study block at ${t12(S.setup.studyTime)}. Quests and the timer arrive in phase 3.</p>`)
+ +card('Royal reminders',rows(upcoming().slice(0,5),'Nothing coming up. Add your next test or shift.')+addBtn)
+ +card('Your class realm',classes())
+ +card('Work and treasure','<p>Arrives in phase 5.</p>')
+ +'<p style="text-align:center"><b>Thirty minutes tonight is a gift to future you.</b></p>';
+}
+let pick=key(new Date()),edit=null;
+const TYPES=['Test','Project','Assignment','Club','Shift'];
+const upcoming=()=>S.items.filter(i=>i.date>=key(new Date())).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+const addBtn='<button onclick="openForm()">+ Add</button>';
+const rows=(l,empty)=>l.length?'<ul>'+l.map(i=>`<li><span><b>${esc(i.title)}</b><br>${esc(i.type)}${i.cls?', '+esc(i.cls):''}<br>${nice(date(i.date),{weekday:'short',month:'short',day:'numeric'})}${i.time?' at '+t12(i.time):''}${i.end?' to '+t12(i.end):''}</span><button onclick="openForm('${esc(i.id)}')">Edit</button></li>`).join('')+'</ul>':`<p>${empty}</p>`;
+function openForm(id){edit=S.items.find(i=>i.id===id)||{type:'Test',date:tab==='Calendar'?pick:''};render();scrollTo(0,0)}
+function form(){
+ const opts=(l,v)=>l.map(x=>`<option${x===v?' selected':''}>${esc(x)}</option>`).join('');
+ const field=(n,l,type,req)=>`<label>${l}<br><input name="${n}" type="${type}" value="${esc(edit[n])}" style="width:100%" ${req?'required':''}></label>`;
+ const names=S.setup.classes.map(c=>c.name);if(edit.cls&&!names.includes(edit.cls))names.push(edit.cls);
+ return card(edit.id?'Edit item':'Add item',`<form onsubmit="saveItem(event)"><label>Type<br><select name="type" style="width:100%">${opts(TYPES,edit.type)}</select></label>
+ ${field('title','Title','text',1)}${field('date','Date','date',1)}${field('time','Time (optional)','time')}${field('end','End time (for shifts)','time')}
+ <label>Class (optional)<br><select name="cls" style="width:100%"><option value="">None</option>${opts(names,edit.cls)}</select></label>
+ <button>Save</button><button type="button" onclick="edit=null;render()">Cancel</button>${edit.id?'<button type="button" onclick="removeItem()">Delete</button>':''}</form>`);
+}
+function saveItem(e){e.preventDefault();const v=Object.fromEntries(new FormData(e.target));v.title=v.title.trim();if(!v.title)return alert('Give it a title.');
+ v.id=edit.id||Date.now().toString(36);S.items=[...S.items.filter(i=>i.id!==v.id),v];edit=null;save();render()}
+function removeItem(){if(!confirm('Delete this item?'))return;S.items=S.items.filter(i=>i.id!==edit.id);edit=null;save();render()}
+function calendar(){
+ if(!S.setup)return castle();
+ const list=[];let k=nextSchool(key(new Date()));
+ while(k&&list.length<10){list.push(k);const d=date(k);d.setDate(d.getDate()+1);k=nextSchool(key(d))}
+ return card('On this date',rows(S.items.filter(i=>i.date===pick),'Nothing on '+nice(date(pick))+'.')+addBtn)
+ +card('All coming up',rows(upcoming(),'Nothing yet.'))
+ +card('Change a day',`<label>Date <input type="date" value="${pick}" onchange="if(this.value){pick=this.value;render()}"></label>
+ <label>Day type <select onchange="S.overrides[pick]=this.value;save();render()">${[['A','A day'],['B','B day'],['','No school']].map(([v,n])=>`<option value="${v}"${dayType(pick)===v?' selected':''}>${n}</option>`).join('')}</select></label>`)
+ +card('Coming school days','<ul>'+list.map(k=>`<li><span>${nice(date(k))}${isWed(k)?' (Wednesday times)':''}</span><b>${dayType(k)}</b></li>`).join('')+'</ul>')
+ +card('Settings',`<label>Study time <input type="time" value="${esc(S.setup.studyTime)}" onchange="S.setup.studyTime=this.value;save()"></label>
+ <label>Lunch starts <input type="time" value="${esc(S.lunch.start)}" onchange="S.lunch.start=this.value;save()"></label>
+ <label>Lunch ends <input type="time" value="${esc(S.lunch.end)}" onchange="S.lunch.end=this.value;save()"></label>`)
+ +card('Backup','<p>Clearing browser data erases your planner. Keep a backup.</p><button onclick="backup()">Export backup</button>'+importer('Import backup'));
+}
+function render(){
+ const now=new Date(),k=key(now),h=now.getHours(),ab=dayType(k);
+ $('#head').innerHTML=`<div aria-hidden="true">✨ 🏰 ✨</div><h1>Good ${h<12?'morning':h<18?'afternoon':'evening'}${S.setup?', Princess '+esc(S.setup.name):''}</h1><div>${nice(now)}</div><div>${ab?ab+' day':'No class today'}${isWed(k)?', Wednesday':''}</div><b>💎 0 gems, Fairy Level 1</b>`;
+ $('#main').innerHTML=edit?form():tab==='Castle'?castle():tab==='Calendar'?calendar():tab==='Quests'?(S.setup?card('Quests',rows(upcoming().filter(i=>['Test','Project','Assignment'].includes(i.type)),'No tests, projects or assignments yet.')+addBtn+'<p>Study sessions and the timer arrive in phase 3.</p>'):castle()):card(tab,'<p>This tab arrives in phase 5.</p>');
+ $('#nav').innerHTML=['Castle','Calendar','Quests','Treasure'].map(n=>`<button ${n===tab?'aria-current="page"':''} onclick="edit=null;tab='${n}';render();scrollTo(0,0)">${n}</button>`).join('');
+}
+function backup(){
+ S.lastBackup=Date.now();save();
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));
+ a.download='royal-backup-'+key(new Date())+'.json';a.click();render();
+}
+async function importFile(input){
+ try{const d=JSON.parse(await input.files[0].text()),setup=d.setup||d;
+  if(!Array.isArray(setup.classes)||!setup.ab?.A||!setup.ab?.B)throw 0;
+  if(S.setup&&!confirm('Replace your current setup with this file?'))return;
+  if(d.setup)S={...S,...d};else{S.setup=d;S.lastBackup=S.lastBackup||Date.now()}
+  save();render();alert('Imported!');
+ }catch(e){alert('That file did not work. Pick royal-setup.json or a royal-backup file.')}
+}
+open().then(async d=>{db=d;S=await load()||S;render();navigator.storage?.persist?.()}).catch(()=>{$('#main').textContent='Storage is blocked. Open this in Chrome, not a private tab.'});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&db&&!edit)render()});
+navigator.serviceWorker?.register('sw.js');
+</script></body></html>
